@@ -51,15 +51,18 @@ jobs:
       - name: Build llx for Android arm64
         run: |
           set -euo pipefail
+          cd llx-src
+          # Force openssl-sys to vendor OpenSSL from source (no system OpenSSL needed for Android)
+          cat >> Cargo.toml <<'EOF'
+
+[patch.crates-io]
+openssl-sys = { features = ["vendored"] }
+EOF
           NDK_BIN="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin"
           export CC_aarch64_linux_android="$NDK_BIN/aarch64-linux-android${ANDROID_API_LEVEL}-clang"
           export CXX_aarch64_linux_android="$NDK_BIN/aarch64-linux-android${ANDROID_API_LEVEL}-clang++"
           export AR_aarch64_linux_android="$NDK_BIN/llvm-ar"
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK_BIN/aarch64-linux-android${ANDROID_API_LEVEL}-clang"
-          # openssl-sys: vendor OpenSSL from source for Android cross-compilation
-          export OPENSSL_VENDORED=1
-          export OPENSSL_NO_VENDORED=
-          cd llx-src
           cargo +1.97.1 build --release --locked --target aarch64-linux-android
           BIN="target/aarch64-linux-android/release/llx"
           if [ ! -f "$BIN" ]; then
