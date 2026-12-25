@@ -29,6 +29,7 @@ export ANDROID_NDK_HOME="$NDK_DIR"
 
 (
   cd src
-  maturin build --release --target aarch64-linux-android --out ../raw-wheels
+  maturin build --release --target aarch64-linux-android \
+    --interpreter "$(command -v python)" --out ../raw-wheels
 )
 python scripts/normalize_wheel.py raw-wheels/*.whl "$out"
