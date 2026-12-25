@@ -9,7 +9,6 @@ permissions:
   contents: read
 
 env:
-  RUST_TOOLCHAIN: "1.97.1"
   ANDROID_API_LEVEL: "24"
 
 jobs:
@@ -17,12 +16,8 @@ jobs:
     name: Build llx (aarch64-linux-android)
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout localix-cli v0.15.0
+      - name: Checkout build scripts
         uses: actions/checkout@v4
-        with:
-          repository: localixai/localix-cli
-          ref: v0.15.0
-          path: llx-src
 
       - name: Install Rust 1.97.1 + android target
         run: |
@@ -47,6 +42,11 @@ jobs:
           echo "Using NDK: $NDK_DIR"
           echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
           echo "NDK_DIR=$NDK_DIR" >> "$GITHUB_ENV"
+
+      - name: Clone localix-cli v0.15.0
+        run: |
+          set -e
+          git clone --depth 1 --branch v0.15.0 https://github.com/localixai/localix-cli.git llx-src
 
       - name: Build llx for Android arm64
         run: |
