@@ -56,6 +56,9 @@ jobs:
           export CXX_aarch64_linux_android="$NDK_BIN/aarch64-linux-android${ANDROID_API_LEVEL}-clang++"
           export AR_aarch64_linux_android="$NDK_BIN/llvm-ar"
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK_BIN/aarch64-linux-android${ANDROID_API_LEVEL}-clang"
+          # openssl-sys: vendor OpenSSL from source for Android cross-compilation
+          export OPENSSL_VENDORED=1
+          export OPENSSL_NO_VENDORED=
           cd llx-src
           cargo +1.97.1 build --release --locked --target aarch64-linux-android
           BIN="target/aarch64-linux-android/release/llx"
