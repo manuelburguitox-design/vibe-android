@@ -164,7 +164,7 @@ jobs:
           python-version: "3.14"
 
       - name: Install Rust 1.97.1 + android target
-        if: matrix.kind == 'rust'
+        if: matrix.kind == 'rust' || matrix.kind == 'direct'
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.97.1"
