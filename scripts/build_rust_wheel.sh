@@ -27,5 +27,8 @@ export PYO3_CROSS_PYTHON_VERSION=3.14
 export ANDROID_API_LEVEL="${ANDROID_API_LEVEL:-24}"
 export ANDROID_NDK_HOME="$NDK_DIR"
 
-maturin build --release --target aarch64-linux-android --out raw-wheels src
+(
+  cd src
+  maturin build --release --target aarch64-linux-android --out ../raw-wheels
+)
 python scripts/normalize_wheel.py raw-wheels/*.whl "$out"

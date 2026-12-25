@@ -51,10 +51,11 @@ jobs:
       - name: Build vibe-rs
         run: |
           set -euo pipefail
-          cd vibe-src
-          cargo ndk --platform 24 -t arm64-v8a build --release --locked \
-            --manifest-path vibe/cli-rust/Cargo.toml --bin vibe-rs
-          bin="vibe/cli-rust/target/aarch64-linux-android/release/vibe-rs"
+          (
+            cd vibe-src/vibe/cli-rust
+            cargo ndk --platform 24 -t arm64-v8a build --release --locked --bin vibe-rs
+          )
+          bin="vibe-src/vibe/cli-rust/target/aarch64-linux-android/release/vibe-rs"
           test -f "$bin"
           cp "$bin" ../vibe-rs
           "$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" ../vibe-rs || true
@@ -112,8 +113,10 @@ jobs:
           PYO3_CROSS_PYTHON_VERSION: "3.14"
         run: |
           set -euo pipefail
-          cargo ndk --platform 24 -t arm64-v8a build --release \
-            --manifest-path vibe-src/harness/core/Cargo.toml --features extension-module
+          (
+            cd vibe-src/harness/core
+            cargo ndk --platform 24 -t arm64-v8a build --release --features extension-module
+          )
           so="vibe-src/harness/core/target/aarch64-linux-android/release/lib_native.so"
           test -f "$so"
           cp "$so" _native.abi3.so
