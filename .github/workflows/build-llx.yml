@@ -25,13 +25,13 @@ jobs:
           path: llx-src
 
       - name: Install Rust 1.97.1 + android target
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: "1.97.1"
-          targets: aarch64-linux-android
-
-      - name: Ensure android target is installed
-        run: rustup target add aarch64-linux-android
+        run: |
+          set -e
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.97.1 --profile minimal
+          . "$HOME/.cargo/env"
+          rustup target add aarch64-linux-android
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          rustup target list --installed
 
       - name: Locate Android NDK (or install it)
         run: |
