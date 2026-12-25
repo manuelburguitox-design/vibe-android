@@ -16,6 +16,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from wheel_util import build_wheel  # noqa: E402
 
 API = os.environ.get("ANDROID_API_LEVEL", "24")
+TERMUX_PY_DEB_URL = (
+    "https://packages.termux.dev/apt/termux-main/pool/main/p/python/"
+    "python_3.14.11_aarch64.deb"
+)
 
 PACKAGES = {
     "pydantic-core": {
@@ -49,6 +53,30 @@ def download(url: str, dest: Path) -> None:
     raise RuntimeError(f"failed to download {url}: {last}")
 
 
+def prepare_termux_python_libs(work: Path) -> Path:
+    """Descarga el paquete real de Python de Termux y expone sus libs .so."""
+    py_libs = work / "py-libs"
+    py_libs.mkdir()
+    deb = work / "python.deb"
+    download(TERMUX_PY_DEB_URL, deb)
+    # .deb es un ar con data.tar.xz
+    import subprocess as _sp
+    _sp.run(["ar", "p", str(deb), "data.tar.xz"], check=True,
+            stdout=(work / "data.tar.xz").open("wb"))
+    with tarfile.open(work / "data.tar.xz") as tf:
+        for member in tf.getmembers():
+            name = member.name
+            if name.endswith("lib/libpython3.14.so") or name.endswith("lib/libpython3.so"):
+                tf.extract(member, py_libs, filter="data")
+    # Aplana: py-libs/lib/*.so
+    lib_dir = py_libs / "lib"
+    if not any(lib_dir.glob("libpython*.so")):
+        # data/data/com.termux/files/usr/lib/...
+        for f in py_libs.rglob("libpython*.so"):
+            shutil.copy2(f, py_libs / f.name)
+    return py_libs
+
+
 def main() -> None:
     pkg, ver = sys.argv[1], sys.argv[2]
     out_dir = Path(sys.argv[3])
@@ -71,30 +99,18 @@ def main() -> None:
 
     with tempfile.TemporaryDirectory() as td:
         work = Path(td)
-        download(sdist["url"], work / "sdist.tar.gz")
-        src = work / "src"
-        src.mkdir()
-        with tarfile.open(work / "sdist.tar.gz") as tf:
-            tf.extractall(src)
-        root = next(p for p in src.iterdir() if p.is_dir())
+        py_libs = prepare_termux_python_libs(work)
 
-        stubs = work / "stubs"
-        stubs.mkdir()
-        (stubs / "stub.c").write_text("int vibe_python_link_stub;\n")
-        subprocess.run(
-            [cc, "-shared", "-fPIC", "-Wl,-soname,libpython3.14.so",
-             "-o", str(stubs / "libpython3.14.so"), str(stubs / "stub.c")],
-            check=True,
-        )
-        shutil.copy2(stubs / "libpython3.14.so", stubs / "libpython3.so")
-
+        # El linker busca libpython3.14.so aquí; en el teléfono lo encontrará
+        # en /data/data/com.termux/files/usr/lib (rpath puesto más abajo).
         cfg = work / "pyo3-config.txt"
         cfg.write_text(
             "implementation=CPython\n"
             "version=3.14\n"
             "shared=true\n"
-            "target_abi=CPython-gil_enabled-3.14\n"
-            "lib_name=python3.14\n"
+            f"target_abi=CPython-gil_enabled-3.14\n"
+            f"lib_name=python3.14\n"
+            f"lib_dir={py_libs}\n"
             "pointer_width=64\n"
             "build_flags=\n"
             "suppress_build_script_link_lines=false\n"
@@ -115,11 +131,18 @@ def main() -> None:
                 "PYO3_CROSS": "1",
                 "PYO3_CROSS_PYTHON_VERSION": "3.14",
                 "RUSTFLAGS": (
-                    f"-L native={stubs} "
+                    f"-L native={py_libs} "
                     "-C link-arg=-Wl,-rpath,/data/data/com.termux/files/usr/lib"
                 ),
             }
         )
+        download(sdist["url"], work / "sdist.tar.gz")
+        src = work / "src"
+        src.mkdir()
+        with tarfile.open(work / "sdist.tar.gz") as tf:
+            tf.extractall(src)
+        root = next(p for p in src.iterdir() if p.is_dir())
+
         subprocess.run(
             ["cargo", "build", "--release", "--locked", "--target",
              "aarch64-linux-android", "--lib"],

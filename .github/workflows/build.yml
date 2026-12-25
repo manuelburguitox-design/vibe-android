@@ -108,19 +108,41 @@ jobs:
       - name: Patch harness to drop V8 (optional TypeScript code mode)
         run: patch -p1 -d vibe-src < patches/harness-no-v8.patch
 
+      - name: Prepare real Termux Python libs for linking
+        run: |
+          set -e
+          mkdir -p py-libs
+          curl -fsSL --retry 3 --max-time 180 \
+            -o py-libs/python.deb \
+            "https://packages.termux.dev/apt/termux-main/pool/main/p/python/python_3.14.11_aarch64.deb"
+          ar p py-libs/python.deb data.tar.xz | tar xJf - -C py-libs \
+            ./data/data/com.termux/files/usr/lib/libpython3.14.so \
+            ./data/data/com.termux/files/usr/lib/libpython3.so
+          mkdir -p py-libs/lib
+          cp py-libs/data/data/com.termux/files/usr/lib/libpython3.14.so py-libs/lib/
+          cp py-libs/data/data/com.termux/files/usr/lib/libpython3.so py-libs/lib/
+          cat > py-libs/pyo3-config.txt <<'CFG'
+implementation=CPython
+version=3.14
+shared=true
+target_abi=CPython-gil_enabled-3.14
+lib_name=python3.14
+lib_dir=$PWD/py-libs/lib
+pointer_width=64
+build_flags=
+suppress_build_script_link_lines=false
+CFG
+          echo "PYTHON_LIBS_DIR=$PWD/py-libs/lib" >> "$GITHUB_ENV"
+          echo "PYO3_CONFIG_FILE=$PWD/py-libs/pyo3-config.txt" >> "$GITHUB_ENV"
+
       - name: Build native harness extension
         env:
           PYO3_CROSS: "1"
           PYO3_CROSS_PYTHON_VERSION: "3.14"
         run: |
           set -euo pipefail
-          STUBS="$PWD/py-stubs"
-          mkdir -p "$STUBS"
           CC="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android${ANDROID_API_LEVEL}-clang"
-          echo 'int vibe_python_link_stub;' > "$STUBS/stub.c"
-          "$CC" -shared -fPIC -Wl,-soname,libpython3.14.so -o "$STUBS/libpython3.14.so" "$STUBS/stub.c"
-          cp "$STUBS/libpython3.14.so" "$STUBS/libpython3.so"
-          export RUSTFLAGS="-L native=$STUBS -C link-arg=-Wl,-rpath,/data/data/com.termux/files/usr/lib"
+          export RUSTFLAGS="-L native=$PYTHON_LIBS_DIR -C link-arg=-Wl,-rpath,/data/data/com.termux/files/usr/lib"
           (
             cd vibe-src/harness/core
             cargo ndk --platform 24 -t arm64-v8a build --release --features extension-module
@@ -128,8 +150,8 @@ jobs:
           so="vibe-src/harness/core/target/aarch64-linux-android/release/lib_native.so"
           test -f "$so"
           cp "$so" _native.abi3.so
+          readelf -d _native.abi3.so | grep -E 'NEEDED|RUNPATH' || true
           "$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" _native.abi3.so || true
-          file _native.abi3.so || true
           ls -lh _native.abi3.so
 
       - name: Upload harness extension
