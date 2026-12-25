@@ -30,6 +30,9 @@ jobs:
           toolchain: "1.97.1"
           targets: aarch64-linux-android
 
+      - name: Ensure android target is installed
+        run: rustup target add aarch64-linux-android
+
       - name: Locate Android NDK (or install it)
         run: |
           set -e
