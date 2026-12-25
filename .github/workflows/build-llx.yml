@@ -13,6 +13,9 @@ jobs:
     name: Build llx (aarch64-linux-android)
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout build scripts
+        uses: actions/checkout@v4
+
       - name: Install Rust 1.97.1 + android target
         run: |
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.97.1 --profile minimal
@@ -22,34 +25,39 @@ jobs:
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           rustup target list --installed
 
-      - name: Locate Android NDK
+      - name: Install zig + cargo-zigbuild
         run: |
-          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          if [ ! -d "$SDK/ndk" ] || [ -z "$(ls -A "$SDK/ndk" 2>/dev/null)" ]; then
-            yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" > /dev/null
-          fi
-          NDK_DIR="$SDK/ndk/$(ls "$SDK/ndk" | sort -V | tail -n1)"
-          echo "Using NDK: $NDK_DIR"
-          echo "NDK_DIR=$NDK_DIR" >> "$GITHUB_ENV"
+          set -e
+          ZIG_VERSION=0.14.0
+          curl -fsSL -o /tmp/zig.tar.xz "https://ziglang.org/download/${ZIG_VERSION}/zig-linux-x86_64-${ZIG_VERSION}.tar.xz"
+          tar -xJf /tmp/zig.tar.xz -C /tmp
+          echo "/tmp/zig-linux-x86_64-${ZIG_VERSION}" >> "$GITHUB_PATH"
+          zig version
+          cargo install cargo-zigbuild --locked
 
       - name: Clone localix-cli v0.15.0
         run: git clone --depth 1 --branch v0.15.0 https://github.com/localixai/localix-cli.git llx-src
 
-      - name: Build llx Android arm64
+      - name: Build llx Android arm64 with cargo-zigbuild
         run: |
           set -euo pipefail
           cd llx-src
-          NDK_BIN="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          export CC_aarch64_linux_android="$NDK_BIN/aarch64-linux-android${ANDROID_API_LEVEL}-clang"
-          export CXX_aarch64_linux_android="$NDK_BIN/aarch64-linux-android${ANDROID_API_LEVEL}-clang++"
-          export AR_aarch64_linux_android="$NDK_BIN/llvm-ar"
-          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK_BIN/aarch64-linux-android${ANDROID_API_LEVEL}-clang"
-          cargo +1.97.1 build --release --locked --target aarch64-linux-android
+          # Force openssl-sys to vendor OpenSSL from source (no system OpenSSL needed for Android)
+          cat >> Cargo.toml <<'EOF'
+
+[patch.crates-io]
+openssl-sys = { features = ["vendored"] }
+EOF
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$(which zig) cc -target aarch64-linux-android24"
+          cargo zigbuild --release --locked --target aarch64-linux-android
           BIN="target/aarch64-linux-android/release/llx"
+          test -f "$BIN"
           cp "$BIN" ../llx
+          file ../llx
+          readelf -d ../llx | grep -E 'NEEDED|RUNPATH' || true
           ls -lh ../llx
 
-      - name: Upload llx binary
+      - name: Upload llx Android binary
         uses: actions/upload-artifact@v4
         with:
           name: llx-android-arm64
