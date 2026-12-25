@@ -1,0 +1,72 @@
+name: Build llx (localix-cli) for Android arm64
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  RUST_TOOLCHAIN: "1.97.1"
+  ANDROID_API_LEVEL: "24"
+
+jobs:
+  build-llx:
+    name: Build llx (aarch64-linux-android)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout localix-cli v0.15.0
+        uses: actions/checkout@v4
+        with:
+          repository: localixai/localix-cli
+          ref: v0.15.0
+          path: llx-src
+
+      - name: Install Rust 1.97.1 + android target
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.97.1"
+          targets: aarch64-linux-android
+
+      - name: Locate Android NDK (or install it)
+        run: |
+          set -e
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          if [ ! -d "$SDK/ndk" ] || [ -z "$(ls -A "$SDK/ndk" 2>/dev/null)" ]; then
+            yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" > /dev/null
+          fi
+          NDK_DIR="$SDK/ndk/$(ls "$SDK/ndk" | sort -V | tail -n1)"
+          echo "Using NDK: $NDK_DIR"
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "NDK_DIR=$NDK_DIR" >> "$GITHUB_ENV"
+
+      - name: Build llx for Android arm64
+        run: |
+          set -euo pipefail
+          NDK_BIN="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_aarch64_linux_android="$NDK_BIN/aarch64-linux-android${ANDROID_API_LEVEL}-clang"
+          export CXX_aarch64_linux_android="$NDK_BIN/aarch64-linux-android${ANDROID_API_LEVEL}-clang++"
+          export AR_aarch64_linux_android="$NDK_BIN/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK_BIN/aarch64-linux-android${ANDROID_API_LEVEL}-clang"
+          cd llx-src
+          cargo build --release --locked --target aarch64-linux-android
+          BIN="target/aarch64-linux-android/release/llx"
+          if [ ! -f "$BIN" ]; then
+            BIN="$(find target/aarch64-linux-android/release -maxdepth 1 -type f -executable \
+                   -not -name '*.d' -not -name '*.o' -not -name '*.rmeta' | head -1)"
+          fi
+          test -n "$BIN" -a -f "$BIN"
+          cp "$BIN" ../llx
+          "$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" ../llx || true
+          file ../llx || true
+          readelf -d ../llx | grep -E 'NEEDED|RUNPATH' || true
+          ls -lh ../llx
+
+      - name: Upload llx Android binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: llx-android-arm64
+          path: llx
+          if-no-files-found: error
