@@ -1,12 +1,11 @@
 name: Build llx (localix-cli) for Android arm64
 
 on:
-  workflow_dispatch:
   push:
     branches: [main]
 
 permissions:
-  contents: read
+  contents: write
 
 env:
   ANDROID_API_LEVEL: "24"
