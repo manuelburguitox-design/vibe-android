@@ -113,6 +113,13 @@ jobs:
           PYO3_CROSS_PYTHON_VERSION: "3.14"
         run: |
           set -euo pipefail
+          STUBS="$PWD/py-stubs"
+          mkdir -p "$STUBS"
+          CC="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android${ANDROID_API_LEVEL}-clang"
+          echo 'int vibe_python_link_stub;' > "$STUBS/stub.c"
+          "$CC" -shared -fPIC -Wl,-soname,libpython3.14.so -o "$STUBS/libpython3.14.so" "$STUBS/stub.c"
+          cp "$STUBS/libpython3.14.so" "$STUBS/libpython3.so"
+          export RUSTFLAGS="-L native=$STUBS -C link-arg=-Wl,-rpath,/data/data/com.termux/files/usr/lib"
           (
             cd vibe-src/harness/core
             cargo ndk --platform 24 -t arm64-v8a build --release --features extension-module
