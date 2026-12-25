@@ -57,10 +57,11 @@ jobs:
           )
           bin="vibe-src/vibe/cli-rust/target/aarch64-linux-android/release/vibe-rs"
           test -f "$bin"
-          cp "$bin" ../vibe-rs
-          "$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" ../vibe-rs || true
-          file ../vibe-rs || true
-          ls -lh ../vibe-rs
+          cp "$bin" vibe-rs
+          "$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" vibe-rs || true
+          file vibe-rs || true
+          readelf -d vibe-rs | grep -E 'NEEDED|RUNPATH' || true
+          ls -lh vibe-rs
 
       - name: Upload vibe-rs
         uses: actions/upload-artifact@v4
