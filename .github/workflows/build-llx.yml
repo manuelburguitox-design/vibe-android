@@ -1,62 +1,44 @@
-name: Build llx (localix-cli) for Android arm64
+name: Build llx for Android arm64
 
 on:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: write
-
-env:
-  ANDROID_API_LEVEL: "24"
 
 jobs:
   build-llx:
     name: Build llx (aarch64-linux-android)
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout build scripts
-        uses: actions/checkout@v4
-
       - name: Install Rust 1.97.1 + android target
         run: |
-          set -e
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.97.1 --profile minimal
           . "$HOME/.cargo/env"
           rustup default 1.97.1
           rustup target add aarch64-linux-android
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          echo "RUSTUP_HOME=$HOME/.rustup" >> "$GITHUB_ENV"
-          echo "CARGO_HOME=$HOME/.cargo" >> "$GITHUB_ENV"
           rustup target list --installed
 
-      - name: Locate Android NDK (or install it)
+      - name: Locate Android NDK
         run: |
-          set -e
           SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           if [ ! -d "$SDK/ndk" ] || [ -z "$(ls -A "$SDK/ndk" 2>/dev/null)" ]; then
             yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" > /dev/null
           fi
           NDK_DIR="$SDK/ndk/$(ls "$SDK/ndk" | sort -V | tail -n1)"
           echo "Using NDK: $NDK_DIR"
-          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
           echo "NDK_DIR=$NDK_DIR" >> "$GITHUB_ENV"
 
       - name: Clone localix-cli v0.15.0
-        run: |
-          set -e
-          git clone --depth 1 --branch v0.15.0 https://github.com/localixai/localix-cli.git llx-src
+        run: git clone --depth 1 --branch v0.15.0 https://github.com/localixai/localix-cli.git llx-src
 
-      - name: Build llx for Android arm64
+      - name: Build llx Android arm64
         run: |
           set -euo pipefail
           cd llx-src
-          # Force openssl-sys to vendor OpenSSL from source (no system OpenSSL needed for Android)
-          cat >> Cargo.toml <<'EOF'
-
-[patch.crates-io]
-openssl-sys = { features = ["vendored"] }
-EOF
           NDK_BIN="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin"
           export CC_aarch64_linux_android="$NDK_BIN/aarch64-linux-android${ANDROID_API_LEVEL}-clang"
           export CXX_aarch64_linux_android="$NDK_BIN/aarch64-linux-android${ANDROID_API_LEVEL}-clang++"
@@ -64,18 +46,10 @@ EOF
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK_BIN/aarch64-linux-android${ANDROID_API_LEVEL}-clang"
           cargo +1.97.1 build --release --locked --target aarch64-linux-android
           BIN="target/aarch64-linux-android/release/llx"
-          if [ ! -f "$BIN" ]; then
-            BIN="$(find target/aarch64-linux-android/release -maxdepth 1 -type f -executable \
-                   -not -name '*.d' -not -name '*.o' -not -name '*.rmeta' | head -1)"
-          fi
-          test -n "$BIN" -a -f "$BIN"
           cp "$BIN" ../llx
-          "$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" ../llx || true
-          file ../llx || true
-          readelf -d ../llx | grep -E 'NEEDED|RUNPATH' || true
           ls -lh ../llx
 
-      - name: Upload llx Android binary
+      - name: Upload llx binary
         uses: actions/upload-artifact@v4
         with:
           name: llx-android-arm64
