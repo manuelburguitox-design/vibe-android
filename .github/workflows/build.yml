@@ -1,0 +1,252 @@
+name: Build Mistral Vibe 3.2.9 for Android arm64
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  RUST_TOOLCHAIN: "1.97.1"
+  ANDROID_API_LEVEL: "24"
+
+jobs:
+  tui:
+    name: Build vibe-rs (aarch64-linux-android)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout build scripts
+        uses: actions/checkout@v4
+
+      - name: Checkout Mistral Vibe 3.2.9
+        uses: actions/checkout@v4
+        with:
+          repository: mistralai/mistral-vibe
+          ref: v3.2.9
+          path: vibe-src
+
+      - name: Install Rust 1.97.1 + android target
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.97.1"
+          targets: aarch64-linux-android
+
+      - name: Locate Android NDK (or install it)
+        run: |
+          set -e
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          if [ ! -d "$SDK/ndk" ] || [ -z "$(ls -A "$SDK/ndk" 2>/dev/null)" ]; then
+            yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" > /dev/null
+          fi
+          NDK_DIR="$SDK/ndk/$(ls "$SDK/ndk" | sort -V | tail -n1)"
+          echo "Using NDK: $NDK_DIR"
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "NDK_DIR=$NDK_DIR" >> "$GITHUB_ENV"
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - name: Build vibe-rs
+        run: |
+          set -euo pipefail
+          cd vibe-src
+          cargo ndk --platform 24 -t arm64-v8a build --release --locked \
+            --manifest-path vibe/cli-rust/Cargo.toml --bin vibe-rs
+          bin="vibe/cli-rust/target/aarch64-linux-android/release/vibe-rs"
+          test -f "$bin"
+          cp "$bin" ../vibe-rs
+          "$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" ../vibe-rs || true
+          file ../vibe-rs || true
+          ls -lh ../vibe-rs
+
+      - name: Upload vibe-rs
+        uses: actions/upload-artifact@v4
+        with:
+          name: vibe-rs
+          path: vibe-rs
+          if-no-files-found: error
+
+  harness:
+    name: Build native harness (_native.abi3.so, no V8)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout build scripts
+        uses: actions/checkout@v4
+
+      - name: Checkout Mistral Vibe 3.2.9
+        uses: actions/checkout@v4
+        with:
+          repository: mistralai/mistral-vibe
+          ref: v3.2.9
+          path: vibe-src
+
+      - name: Install Rust 1.97.1 + android target
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.97.1"
+          targets: aarch64-linux-android
+
+      - name: Locate Android NDK (or install it)
+        run: |
+          set -e
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          if [ ! -d "$SDK/ndk" ] || [ -z "$(ls -A "$SDK/ndk" 2>/dev/null)" ]; then
+            yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" > /dev/null
+          fi
+          NDK_DIR="$SDK/ndk/$(ls "$SDK/ndk" | sort -V | tail -n1)"
+          echo "Using NDK: $NDK_DIR"
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "NDK_DIR=$NDK_DIR" >> "$GITHUB_ENV"
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - name: Patch harness to drop V8 (optional TypeScript code mode)
+        run: patch -p1 -d vibe-src < patches/harness-no-v8.patch
+
+      - name: Build native harness extension
+        env:
+          PYO3_CROSS: "1"
+          PYO3_CROSS_PYTHON_VERSION: "3.14"
+        run: |
+          set -euo pipefail
+          cargo ndk --platform 24 -t arm64-v8a build --release \
+            --manifest-path vibe-src/harness/core/Cargo.toml --features extension-module
+          so="vibe-src/harness/core/target/aarch64-linux-android/release/lib_native.so"
+          test -f "$so"
+          cp "$so" _native.abi3.so
+          "$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" _native.abi3.so || true
+          file _native.abi3.so || true
+          ls -lh _native.abi3.so
+
+      - name: Upload harness extension
+        uses: actions/upload-artifact@v4
+        with:
+          name: harness-native
+          path: _native.abi3.so
+          if-no-files-found: error
+
+  wheels:
+    name: Wheel ${{ matrix.pkg }} ${{ matrix.ver }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { pkg: pydantic-core, ver: "2.50.4", kind: rust }
+          - { pkg: rpds-py, ver: "2026.9.1", kind: rust }
+          - { pkg: uuid-utils, ver: "1.2.0", kind: rust }
+          - { pkg: watchfiles, ver: "1.3.0", kind: rust }
+          - { pkg: tree-sitter, ver: "0.26.0", kind: c }
+          - { pkg: tree-sitter-bash, ver: "0.25.1", kind: c }
+          - { pkg: setproctitle, ver: "1.3.8", kind: c }
+          - { pkg: pyyaml, ver: "6.0.3", kind: pure }
+    steps:
+      - name: Checkout build scripts
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.14 (headers + tag detection)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Install Rust 1.97.1 + android target
+        if: matrix.kind == 'rust'
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.97.1"
+          targets: aarch64-linux-android
+
+      - name: Locate Android NDK (or install it)
+        if: matrix.kind != 'pure'
+        run: |
+          set -e
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          if [ ! -d "$SDK/ndk" ] || [ -z "$(ls -A "$SDK/ndk" 2>/dev/null)" ]; then
+            yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" > /dev/null
+          fi
+          NDK_DIR="$SDK/ndk/$(ls "$SDK/ndk" | sort -V | tail -n1)"
+          echo "Using NDK: $NDK_DIR"
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "NDK_DIR=$NDK_DIR" >> "$GITHUB_ENV"
+
+      - name: Install maturin
+        if: matrix.kind == 'rust'
+        run: python -m pip install --upgrade "maturin>=1.16,<2"
+
+      - name: Export Android compiler and Python include path
+        if: matrix.kind != 'pure'
+        run: |
+          set -euo pipefail
+          INC="$(python -c 'import sysconfig; print(sysconfig.get_paths()["include"])')"
+          test -f "$INC/Python.h"
+          echo "PYTHON_INCLUDE=$INC" >> "$GITHUB_ENV"
+          echo "ANDROID_CC=$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android${ANDROID_API_LEVEL}-clang" >> "$GITHUB_ENV"
+
+      - name: Build Rust wheel
+        if: matrix.kind == 'rust'
+        run: bash scripts/build_rust_wheel.sh "${{ matrix.pkg }}" "${{ matrix.ver }}" wheelhouse
+
+      - name: Build C / pure wheel
+        if: matrix.kind != 'rust'
+        run: python scripts/build_c_wheels.py "${{ matrix.pkg }}" "${{ matrix.ver }}" wheelhouse
+
+      - name: Upload wheel
+        uses: actions/upload-artifact@v4
+        with:
+          name: wheel-${{ matrix.pkg }}
+          path: wheelhouse/*.whl
+          if-no-files-found: error
+
+  bundle:
+    name: Bundle wheelhouse for Termux
+    needs: [tui, harness, wheels]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout build scripts
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.14
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Download vibe-rs
+        uses: actions/download-artifact@v4
+        with:
+          name: vibe-rs
+          path: artifacts
+
+      - name: Download harness extension
+        uses: actions/download-artifact@v4
+        with:
+          name: harness-native
+          path: artifacts
+
+      - name: Download built wheels
+        uses: actions/download-artifact@v4
+        with:
+          pattern: wheel-*
+          path: artifacts
+          merge-multiple: true
+
+      - name: Download official mistral-vibe wheel (Python payload)
+        run: |
+          mkdir -p official
+          curl -fsSL --retry 3 --max-time 240 \
+            -o "official/mistral_vibe-3.2.9-cp312-abi3-manylinux_2_28_aarch64.whl" \
+            "https://files.pythonhosted.org/packages/83/77/5dffa76b44e28e2ccd9ba6ffc08963a42c375e16a41b8c6ca43a7564b52d/mistral_vibe-3.2.9-cp312-abi3-manylinux_2_28_aarch64.whl"
+
+      - name: Assemble Android wheelhouse bundle
+        run: python scripts/make_bundle.py artifacts official dist
+
+      - name: Upload Termux bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: vibe-3.2.9-android-arm64
+          path: |
+            dist/vibe-3.2.9-android-arm64-bundle.tar.gz
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
